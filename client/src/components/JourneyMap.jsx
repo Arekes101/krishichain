@@ -54,7 +54,7 @@ const JourneyMap = ({ batchData }) => {
   const journeyPoints = [];
   
   // Start - Farm
-  if (batch.farmCoordinates) {
+  if (batch.farmCoordinates?.latitude != null) {
     journeyPoints.push({
       position: [batch.farmCoordinates.latitude, batch.farmCoordinates.longitude],
       type: 'farmer',
@@ -62,13 +62,13 @@ const JourneyMap = ({ batchData }) => {
       name: batch.farmerId?.name || 'Farmer',
       location: batch.farmLocation,
       date: new Date(batch.harvestDate).toLocaleDateString(),
-      details: `Crop: ${batch.cropType}<br/>Quantity: ${batch.quantity} kg`
+      details: [`Crop: ${batch.cropType}`, `Quantity: ${batch.quantity} kg`]
     });
   }
   
   // Middle - Transactions
   transactions.forEach((tx, index) => {
-    if (tx.coordinates) {
+    if (tx.coordinates?.latitude != null) {
       journeyPoints.push({
         position: [tx.coordinates.latitude, tx.coordinates.longitude],
         type: 'trader',
@@ -76,7 +76,7 @@ const JourneyMap = ({ batchData }) => {
         name: tx.buyerId?.name || 'Trader',
         location: tx.location,
         date: new Date(tx.timestamp).toLocaleDateString(),
-        details: `Price: ₹${tx.price}<br/>Sold by: ${tx.sellerId?.name}`
+        details: [`Price: ₹${tx.price}`, `Sold by: ${tx.sellerId?.name}`]
       });
     }
   });
@@ -84,7 +84,7 @@ const JourneyMap = ({ batchData }) => {
   // End - Current Location (Retailer)
   if (batch.currentOwner && transactions.length > 0) {
     const lastTx = transactions[transactions.length - 1];
-    if (lastTx.coordinates) {
+    if (lastTx.coordinates?.latitude != null) {
       journeyPoints.push({
         position: [lastTx.coordinates.latitude, lastTx.coordinates.longitude],
         type: 'retailer',
@@ -92,7 +92,7 @@ const JourneyMap = ({ batchData }) => {
         name: batch.currentOwner.name,
         location: lastTx.location,
         date: 'Current',
-        details: `Role: ${batch.currentOwner.role}<br/>Status: Available for Purchase`
+        details: [`Role: ${batch.currentOwner.role}`]
       });
     }
   }
@@ -212,8 +212,11 @@ const JourneyMap = ({ batchData }) => {
                       borderRadius: '0.25rem',
                       fontSize: '0.875rem'
                     }}
-                    dangerouslySetInnerHTML={{ __html: point.details }}
-                  />
+                  >
+                    {point.details.map((line) => (
+                      <div key={line}>{line}</div>
+                    ))}
+                  </div>
                   {index === 0 && (
                     <span style={{ 
                       display: 'inline-block',

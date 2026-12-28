@@ -1,451 +1,146 @@
-/**
- * Batch Controller - Handles batch creation and management
- */
-const { Batch, User, Transaction, QRCode } = require('../models');
-const blockchainService = require('../services/blockchainService');
-const { generateBatchHash } = require('../utils/hashUtil');
+const crypto = require('crypto');
+const qrcode = require('qrcode');
+const { Batch, QRCode, Transaction } = require('../models');
+const blockchain = require('../services/blockchainService');
+const { batchHash, HASH_VERSION } = require('../utils/batchHash');
+const consumerUrl = require('../utils/consumerUrl');
 const { getCoordinates } = require('../utils/geocode');
-const QRCodeLib = require('qrcode');
+const { HttpError, requireFields, requirePositive } = require('../utils/httpError');
 
-/**
- * Create a new produce batch
- * POST /api/batch/create
- */
+// Requests that were declined or not answered are not part of a batch's journey.
+const SALES = { status: { $in: ['accepted', 'completed'] } };
+
+/** POST /api/batch/create */
 const createBatch = async (req, res) => {
-  try {
-    const {
-      farmerId,
-      cropType,
-      quantity,
-      harvestDate,
-      organic,
-      pesticideUsed,
-      farmLocation,
-      farmCoordinates: clientCoordinates,
-      images
-    } = req.body;
+  requireFields(req.body, 'cropType', 'quantity', 'harvestDate', 'farmLocation');
+  const { cropType, harvestDate, farmLocation, organic, pesticideUsed, farmCoordinates, images } = req.body;
+  const harvested = new Date(harvestDate);
+  if (Number.isNaN(harvested.getTime())) throw new HttpError(400, 'harvestDate is not a date');
 
-    // Validate required fields
-    if (!farmerId || !cropType || !quantity || !harvestDate || !farmLocation) {
-      return res.status(400).json({
-        success: false,
-        message: 'Missing required fields'
-      });
-    }
+  const batch = new Batch({
+    batchId: `KRISHI${Date.now()}${crypto.randomInt(1000, 10000)}`,
+    farmerId: req.user._id,
+    cropType,
+    quantity: requirePositive(req.body.quantity, 'quantity'),
+    harvestDate: harvested,
+    organic: Boolean(organic),
+    pesticideUsed: Boolean(pesticideUsed),
+    farmLocation,
+    farmCoordinates: getCoordinates(farmLocation, farmCoordinates),
+    images,
+    hashVersion: HASH_VERSION,
+    currentOwner: req.user._id,
+    currentOwnerWallet: req.user.walletAddress
+  });
+  batch.blockchainHash = batchHash(batch);
+  await batch.save();
 
-    // Get farmer details
-    const farmer = await User.findById(farmerId);
-    if (!farmer) {
-      return res.status(404).json({
-        success: false,
-        message: 'Farmer not found'
-      });
-    }
+  // The batch is kept when the blockchain is down. Shoppers then see that it is not on the blockchain.
+  const blockchainTx = await blockchain.createBatch(batch).catch((error) => {
+    console.warn(`Batch ${batch.batchId} is not on the blockchain:`, error.message);
+    return null;
+  });
 
-    // Generate unique batch ID
-    const batchId = `KRISHI${Date.now()}${Math.floor(Math.random() * 1000)}`;
-
-    // Create batch data for hash generation
-    const batchData = {
-      batchId,
-      farmerId: farmer._id,
-      cropType,
-      quantity,
-      harvestDate: new Date(harvestDate),
-      organic: organic || false,
-      farmLocation
-    };
-
-    // Generate hash for blockchain
-    const blockchainHash = generateBatchHash(batchData);
-
-    // Get coordinates - use client-provided coordinates if available, otherwise geocode
-    let batchCoordinates;
-    if (clientCoordinates && clientCoordinates.latitude && clientCoordinates.longitude) {
-      batchCoordinates = {
-        latitude: clientCoordinates.latitude,
-        longitude: clientCoordinates.longitude
-      };
-    } else {
-      batchCoordinates = getCoordinates(farmLocation);
-    }
-
-    // Save batch to database
-    const batch = new Batch({
-      batchId,
-      farmerId: farmer._id,
-      cropType,
-      quantity,
-      harvestDate: new Date(harvestDate),
-      organic: organic || false,
-      pesticideUsed: pesticideUsed || false,
-      farmLocation,
-      farmCoordinates: batchCoordinates,
-      images: images || [],
-      blockchainHash,
-      currentOwner: farmer._id,
-      currentOwnerWallet: farmer.walletAddress
-    });
-
-    await batch.save();
-
-    // Try to create batch on blockchain (if configured)
-    let blockchainTx = null;
-    try {
-      blockchainTx = await blockchainService.createBatchOnChain(
-        batchId,
-        cropType,
-        farmLocation,
-        Math.floor(new Date(harvestDate).getTime() / 1000),
-        blockchainHash
-      );
-
-      // Update batch with blockchain transaction hash
-      if (blockchainTx) {
-        batch.blockchainTxHash = blockchainTx.txHash;
-        await batch.save();
-      }
-    } catch (blockchainError) {
-      console.warn('Blockchain transaction failed (may not be configured):', blockchainError.message);
-      // Continue - batch is still saved in database
-    }
-
-    // Generate QR code
-    const qrData = `${req.protocol}://${req.get('host')}/verify/${batchId}`;
-    const qrCodeDataUrl = await QRCodeLib.toDataURL(qrData);
-
-    res.status(201).json({
-      success: true,
-      message: 'Batch created successfully',
-      data: {
-        batch,
-        qrCode: qrCodeDataUrl,
-        blockchainTx
-      }
-    });
-
-  } catch (error) {
-    console.error('Error creating batch:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to create batch',
-      error: error.message
-    });
-  }
+  res.status(201).json({
+    success: true,
+    data: { batch, qrCode: await qrcode.toDataURL(consumerUrl(batch.batchId)), blockchainTx }
+  });
 };
 
-/**
- * Get batch details by ID
- * GET /api/batch/:id
- */
-const getBatch = async (req, res) => {
-  try {
-    const { id } = req.params;
+/** Adds the sales and QR code of each batch. */
+const withSales = async (batches) => {
+  const sales = await Transaction.find({ batchId: { $in: batches.map((batch) => batch.batchId) }, ...SALES })
+    .populate('sellerId buyerId', 'name role')
+    .sort({ timestamp: 1 });
 
-    const batch = await Batch.findOne({ batchId: id })
-      .populate('farmerId', 'name phone location trustScore')
-      .populate('currentOwner', 'name phone role');
-
-    if (!batch) {
-      return res.status(404).json({
-        success: false,
-        message: 'Batch not found'
-      });
-    }
-
-    // Get transaction history
-    const transactions = await Transaction.find({ batchId: id })
-      .populate('sellerId buyerId', 'name role location')
-      .sort({ timestamp: 1 });
-
-    res.json({
-      success: true,
-      data: {
-        batch,
-        transactions
-      }
-    });
-
-  } catch (error) {
-    console.error('Error fetching batch:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch batch',
-      error: error.message
-    });
-  }
+  return Promise.all(
+    batches.map(async (batch) => ({
+      ...batch.toObject(),
+      transactions: sales.filter((sale) => sale.batchId === batch.batchId),
+      qrCode: await qrcode.toDataURL(consumerUrl(batch.batchId))
+    }))
+  );
 };
 
-/**
- * Get all batches for a farmer
- * GET /api/batch/farmer/:farmerId
- */
+/** GET /api/batch/farmer/:farmerId */
 const getFarmerBatches = async (req, res) => {
-  try {
-    const { farmerId } = req.params;
-
-    const batches = await Batch.find({ farmerId })
-      .populate('currentOwner', 'name role')
-      .sort({ createdAt: -1 });
-
-    // Get transaction history and QR code for each batch
-    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
-    const batchesWithTransactions = await Promise.all(
-      batches.map(async (batch) => {
-        const transactions = await Transaction.find({ batchId: batch.batchId })
-          .populate('sellerId', 'name role')
-          .populate('buyerId', 'name role')
-          .sort({ timestamp: 1 });
-        
-        // Check if there's a QR code for this batch
-        const qrCode = await QRCode.findOne({ batchId: batch.batchId });
-        
-        // Generate QR code URL if not exists
-        let qrCodeUrl = null;
-        if (!qrCode) {
-          const verificationUrl = `${clientUrl}/verify/${batch.batchId}`;
-          qrCodeUrl = await QRCodeLib.toDataURL(verificationUrl);
-        } else {
-          qrCodeUrl = qrCode.qrDataUrl;
-        }
-        
-        return {
-          ...batch.toObject(),
-          transactions,
-          qrCode: qrCodeUrl
-        };
-      })
-    );
-
-    res.json({
-      success: true,
-      data: batchesWithTransactions
-    });
-
-  } catch (error) {
-    console.error('Error fetching farmer batches:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch batches',
-      error: error.message
-    });
-  }
+  const batches = await Batch.find({ farmerId: req.user._id }).populate('currentOwner', 'name role').sort({ createdAt: -1 });
+  res.json({ success: true, data: await withSales(batches) });
 };
 
-/**
- * Get all batches owned by a user (trader/retailer)
- * GET /api/batch/owner/:userId
- */
+/** GET /api/batch/owner/:userId */
 const getOwnedBatches = async (req, res) => {
+  const batches = await Batch.find({ currentOwner: req.user._id, status: 'active' })
+    .populate('farmerId', 'name')
+    .sort({ createdAt: -1 });
+  res.json({ success: true, data: await withSales(batches) });
+};
+
+/** Compares the record with its fingerprint on the blockchain, or else with the one in the database. */
+const verify = async (batch) => {
+  const hash = batchHash(batch);
   try {
-    const { userId } = req.params;
-
-    const batches = await Batch.find({ currentOwner: userId, status: 'active' })
-      .populate('farmerId', 'name phone')
-      .sort({ createdAt: -1 });
-
-    // Get transaction history for each batch
-    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
-    const batchesWithTransactions = await Promise.all(
-      batches.map(async (batch) => {
-        const transactions = await Transaction.find({ batchId: batch.batchId })
-          .populate('sellerId', 'name role')
-          .populate('buyerId', 'name role')
-          .sort({ timestamp: 1 });
-        
-        // Check if there's a QR code for this batch
-        const qrCode = await QRCode.findOne({ batchId: batch.batchId });
-        
-        // Generate QR code URL if not exists
-        let qrCodeUrl = null;
-        if (!qrCode) {
-          const verificationUrl = `${clientUrl}/verify/${batch.batchId}`;
-          qrCodeUrl = await QRCodeLib.toDataURL(verificationUrl);
-        } else {
-          qrCodeUrl = qrCode.qrDataUrl;
-        }
-        
-        return {
-          ...batch.toObject(),
-          transactions,
-          qrCode: qrCodeUrl
-        };
-      })
-    );
-
-    res.json({
-      success: true,
-      data: batchesWithTransactions
-    });
-
-  } catch (error) {
-    console.error('Error fetching owned batches:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch batches',
-      error: error.message
-    });
+    return { isVerified: await blockchain.verifyBatch(batch.batchId, hash), verifiedBy: 'blockchain' };
+  } catch {
+    return { isVerified: hash === batch.blockchainHash, verifiedBy: 'database' };
   }
 };
 
-/**
- * Get complete batch history with verification
- * GET /api/batch/:id/history
- */
+/** GET /api/batch/:id/history: what a shopper sees */
 const getBatchHistory = async (req, res) => {
-  try {
-    const { id } = req.params;
+  const batch = await Batch.findOne({ batchId: req.params.id })
+    .populate('farmerId', 'name location trustScore walletAddress')
+    .populate('currentOwner', 'name role walletAddress');
+  if (!batch) throw new HttpError(404, 'Batch not found');
 
-    const batch = await Batch.findOne({ batchId: id })
-      .populate('farmerId', 'name phone location trustScore walletAddress')
-      .populate('currentOwner', 'name phone role walletAddress');
-
-    if (!batch) {
-      return res.status(404).json({
-        success: false,
-        message: 'Batch not found'
-      });
-    }
-
-    // Get transaction history
-    const transactions = await Transaction.find({ batchId: id })
+  const [transactions, shop, verification] = await Promise.all([
+    Transaction.find({ batchId: batch.batchId, ...SALES })
       .populate('sellerId buyerId', 'name role location walletAddress trustScore')
-      .sort({ timestamp: 1 });
+      .sort({ timestamp: 1 }),
+    QRCode.findOne({ batchId: batch.batchId }).sort({ createdAt: -1 }),
+    verify(batch)
+  ]);
 
-    // Verify batch integrity
-    let isVerified = false;
-    try {
-      const currentHash = generateBatchHash(batch);
-      isVerified = await blockchainService.verifyBatchOnChain(id, currentHash);
-    } catch (verifyError) {
-      console.warn('Blockchain verification failed:', verifyError.message);
-      // Fallback: verify against stored hash
-      const currentHash = generateBatchHash(batch);
-      isVerified = currentHash === batch.blockchainHash;
-    }
+  const priceProgression = transactions.map((sale) => ({
+    stage: `Sold to ${sale.buyerId?.role ?? 'buyer'}`,
+    price: sale.price,
+    date: sale.timestamp
+  }));
+  if (shop) priceProgression.push({ stage: 'Shop price', price: shop.finalPrice, date: shop.createdAt });
 
-    // Calculate price progression
-    const priceProgression = [
-      { stage: 'Farm', price: batch.quantity * 10 }, // Estimated
-      ...transactions.map(tx => ({
-        stage: tx.buyerId?.role || 'Trader',
-        price: tx.price,
-        date: tx.timestamp
-      }))
-    ];
-
-    res.json({
-      success: true,
-      data: {
-        batch,
-        transactions,
-        isVerified,
-        priceProgression,
-        totalTransactions: transactions.length
-      }
-    });
-
-  } catch (error) {
-    console.error('Error fetching batch history:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch batch history',
-      error: error.message
-    });
-  }
+  res.json({
+    success: true,
+    data: { batch, transactions, ...verification, priceProgression, totalTransactions: transactions.length }
+  });
 };
 
-/**
- * Search and filter batches
- * GET /api/batch/search
- * Query params: cropType, organic, minQuantity, maxQuantity, status, page, limit
- */
+/** GET /api/batch/search?cropType=&organic=&minQuantity=&maxQuantity=&status=&page=&limit= */
 const searchBatches = async (req, res) => {
-  try {
-    const {
-      cropType,
-      organic,
-      minQuantity,
-      maxQuantity,
-      status = 'active',
-      page = 1,
-      limit = 20,
-      sortBy = 'createdAt',
-      sortOrder = 'desc'
-    } = req.query;
+  const { cropType, organic, minQuantity, maxQuantity, status = 'active' } = req.query;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
 
-    // Build filter object
-    const filter = {};
+  const filter = { status: String(status) };
+  if (cropType) filter.cropType = { $regex: String(cropType).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+  if (organic !== undefined) filter.organic = organic === 'true';
+  if (minQuantity || maxQuantity) {
+    filter.quantity = {
+      ...(minQuantity && { $gte: Number(minQuantity) }),
+      ...(maxQuantity && { $lte: Number(maxQuantity) })
+    };
+  }
 
-    if (cropType) {
-      filter.cropType = { $regex: cropType, $options: 'i' };
-    }
-
-    if (organic !== undefined) {
-      filter.organic = organic === 'true';
-    }
-
-    if (minQuantity || maxQuantity) {
-      filter.quantity = {};
-      if (minQuantity) filter.quantity.$gte = parseFloat(minQuantity);
-      if (maxQuantity) filter.quantity.$lte = parseFloat(maxQuantity);
-    }
-
-    if (status) {
-      filter.status = status;
-    }
-
-    // Pagination
-    const pageNum = parseInt(page, 10);
-    const limitNum = parseInt(limit, 10);
-    const skip = (pageNum - 1) * limitNum;
-
-    // Sorting
-    const sortOptions = {};
-    sortOptions[sortBy] = sortOrder === 'asc' ? 1 : -1;
-
-    // Execute query
-    const batches = await Batch.find(filter)
+  const [batches, totalCount] = await Promise.all([
+    Batch.find(filter)
       .populate('farmerId', 'name location trustScore')
       .populate('currentOwner', 'name role')
-      .sort(sortOptions)
-      .skip(skip)
-      .limit(limitNum);
-
-    // Get total count for pagination
-    const totalCount = await Batch.countDocuments(filter);
-    const totalPages = Math.ceil(totalCount / limitNum);
-
-    res.json({
-      success: true,
-      data: {
-        batches,
-        pagination: {
-          currentPage: pageNum,
-          totalPages,
-          totalCount,
-          limit: limitNum,
-          hasNextPage: pageNum < totalPages,
-          hasPrevPage: pageNum > 1
-        }
-      }
-    });
-
-  } catch (error) {
-    console.error('Error searching batches:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to search batches',
-      error: error.message
-    });
-  }
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    Batch.countDocuments(filter)
+  ]);
+  const totalPages = Math.ceil(totalCount / limit);
+  res.json({ success: true, data: { batches, pagination: { currentPage: page, totalPages, totalCount, limit } } });
 };
 
-module.exports = {
-  createBatch,
-  getBatch,
-  getFarmerBatches,
-  getOwnedBatches,
-  getBatchHistory,
-  searchBatches
-};
+module.exports = { createBatch, getFarmerBatches, getOwnedBatches, getBatchHistory, searchBatches };

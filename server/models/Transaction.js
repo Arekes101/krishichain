@@ -111,4 +111,7 @@ transactionSchema.index({ sellerId: 1, timestamp: -1 }); // Get seller's transac
 transactionSchema.index({ buyerId: 1, timestamp: -1 }); // Get buyer's transaction history
 transactionSchema.index({ txHash: 1 }); // Lookup by blockchain tx hash
 
+// A buyer can have one open request per batch
+transactionSchema.index({ batchId: 1, buyerId: 1 }, { unique: true, partialFilterExpression: { status: 'pending' } });
+
 module.exports = mongoose.model('Transaction', transactionSchema);

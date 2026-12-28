@@ -1,71 +1,29 @@
-/**
- * Batch Routes
- */
-const express = require('express');
-const router = express.Router();
+const { Router } = require('express');
 const multer = require('multer');
-const batchController = require('../controllers/batchController');
+const batches = require('../controllers/batchController');
+const { authenticate, authorize, ownId } = require('../middleware/auth');
 const { uploadToIPFS } = require('../services/ipfsService');
+const { HttpError } = require('../utils/httpError');
 
-// Configure multer for memory storage
+const router = Router();
+
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 5 * 1024 * 1024 // 5MB limit
-  },
-  fileFilter: (req, file, cb) => {
-    // Accept only images
-    if (file.mimetype.startsWith('image/')) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only image files are allowed'), false);
-    }
-  }
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (req, file, done) =>
+    ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)
+      ? done(null, true)
+      : done(new HttpError(400, 'Only JPEG, PNG and WebP images are allowed'))
 });
 
-// POST /api/batch/create - Create a new batch
-router.post('/create', batchController.createBatch);
-
-// POST /api/batch/upload-image - Upload batch image to IPFS
-router.post('/upload-image', upload.single('image'), async (req, res) => {
-  try {
-    if (!req.file) {
-      return res.status(400).json({
-        success: false,
-        message: 'No image file provided'
-      });
-    }
-
-    const result = await uploadToIPFS(req.file.buffer, req.file.originalname);
-
-    res.json({
-      success: true,
-      data: result
-    });
-
-  } catch (error) {
-    console.error('Image upload error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to upload image',
-      error: error.message
-    });
-  }
+router.post('/create', authenticate, authorize('farmer'), batches.createBatch);
+router.post('/upload-image', authenticate, authorize('farmer'), upload.single('image'), async (req, res) => {
+  if (!req.file) throw new HttpError(400, 'image is required');
+  res.json({ success: true, data: await uploadToIPFS(req.file.buffer, req.file.originalname) });
 });
-
-// GET /api/batch/search - Search and filter batches (MUST be before /:id routes)
-router.get('/search', batchController.searchBatches);
-
-// GET /api/batch/farmer/:farmerId - Get all batches for a farmer
-router.get('/farmer/:farmerId', batchController.getFarmerBatches);
-
-// GET /api/batch/owner/:userId - Get all batches owned by a user (trader/retailer)
-router.get('/owner/:userId', batchController.getOwnedBatches);
-
-// GET /api/batch/:id/history - Get complete batch history with verification
-router.get('/:id/history', batchController.getBatchHistory);
-
-// GET /api/batch/:id - Get batch details (MUST be last)
-router.get('/:id', batchController.getBatch);
+router.get('/search', batches.searchBatches);
+router.get('/farmer/:farmerId', authenticate, ownId('farmerId'), batches.getFarmerBatches);
+router.get('/owner/:userId', authenticate, ownId('userId'), batches.getOwnedBatches);
+router.get('/:id/history', batches.getBatchHistory);
 
 module.exports = router;

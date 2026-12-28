@@ -13,10 +13,7 @@ const Participants = () => {
 
   const loadParticipants = async () => {
     try {
-      const response = await userAPI.getAllUsers();
-      if (response.data.success) {
-        setParticipants(response.data.data.all);
-      }
+      setParticipants((await userAPI.all()).all);
     } catch (error) {
       console.error('Error loading participants:', error);
     } finally {
@@ -63,8 +60,7 @@ const Participants = () => {
   const filteredParticipants = participants.filter(p => {
     const matchesFilter = filter === 'all' || p.role === filter;
     const matchesSearch = p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.location.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.phone.includes(searchTerm);
+      p.location.toLowerCase().includes(searchTerm.toLowerCase());
     return matchesFilter && matchesSearch;
   });
 
@@ -152,7 +148,7 @@ const Participants = () => {
           </button>
           <input
             type="text"
-            placeholder="Search by name, location, or phone..."
+            placeholder="Search by name or location..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="input"
@@ -167,7 +163,6 @@ const Participants = () => {
                 <tr style={{ backgroundColor: '#f9fafb', borderBottom: '2px solid #e5e7eb' }}>
                   <th style={{ padding: '1rem', textAlign: 'left', fontWeight: '600', color: '#374151' }}>Name</th>
                   <th style={{ padding: '1rem', textAlign: 'left', fontWeight: '600', color: '#374151' }}>Role</th>
-                  <th style={{ padding: '1rem', textAlign: 'left', fontWeight: '600', color: '#374151' }}>Phone</th>
                   <th style={{ padding: '1rem', textAlign: 'left', fontWeight: '600', color: '#374151' }}>Location</th>
                   <th style={{ padding: '1rem', textAlign: 'center', fontWeight: '600', color: '#374151' }}>Trust Score</th>
                 </tr>
@@ -175,7 +170,7 @@ const Participants = () => {
               <tbody>
                 {filteredParticipants.length === 0 ? (
                   <tr>
-                    <td colSpan="5" style={{ padding: '2rem', textAlign: 'center', color: '#6b7280' }}>
+                    <td colSpan="4" style={{ padding: '2rem', textAlign: 'center', color: '#6b7280' }}>
                       No participants found
                     </td>
                   </tr>
@@ -184,7 +179,6 @@ const Participants = () => {
                     <tr key={p._id || index} style={{ borderBottom: '1px solid #e5e7eb' }}>
                       <td style={{ padding: '1rem', fontWeight: '600', color: '#111827' }}>{p.name}</td>
                       <td style={{ padding: '1rem' }}>{getRoleBadge(p.role)}</td>
-                      <td style={{ padding: '1rem', color: '#6b7280' }}>{p.phone}</td>
                       <td style={{ padding: '1rem', color: '#6b7280' }}>{p.location}</td>
                       <td style={{ padding: '1rem', textAlign: 'center' }}>{getTrustBadge(p.trustScore)}</td>
                     </tr>

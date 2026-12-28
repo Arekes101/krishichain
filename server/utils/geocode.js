@@ -1,10 +1,4 @@
-/**
- * Geocoding Utility - Converts location names to coordinates
- * In production, use Google Maps API, Mapbox, or OpenStreetMap API
- * For demo, using approximate coordinates for common Indian locations
- */
-
-// Approximate coordinates for demo purposes
+/** Positions of some Indian cities, for places entered without one. */
 const locationCoordinates = {
   // Tamil Nadu
   'salem': { lat: 11.6643, lng: 78.1460 },
@@ -51,67 +45,15 @@ const locationCoordinates = {
   'default': { lat: 20.5937, lng: 78.9629 }
 };
 
-/**
- * Get coordinates from location string
- * @param {string} location - Location name
- * @returns {Object} { latitude, longitude }
- */
-const getCoordinates = (location) => {
-  if (!location) return locationCoordinates.default;
-  
-  const normalizedLocation = location.toLowerCase().trim();
-  
-  // Check for exact match
-  if (locationCoordinates[normalizedLocation]) {
-    return {
-      latitude: locationCoordinates[normalizedLocation].lat,
-      longitude: locationCoordinates[normalizedLocation].lng
-    };
-  }
-  
-  // Check for partial match
-  for (const [key, coords] of Object.entries(locationCoordinates)) {
-    if (normalizedLocation.includes(key) || key.includes(normalizedLocation)) {
-      return {
-        latitude: coords.lat,
-        longitude: coords.lng
-      };
-    }
-  }
-  
-  // Generate pseudo-random coordinates near center of India
-  // This ensures each location gets unique coordinates for demo
-  const hash = normalizedLocation.split('').reduce((acc, char) => {
-    return acc + char.charCodeAt(0);
-  }, 0);
-  
-  const latOffset = (hash % 100 - 50) / 10; // -5 to +5 degrees
-  const lngOffset = ((hash * 2) % 100 - 50) / 10; // -5 to +5 degrees
-  
-  return {
-    latitude: 20.5937 + latOffset,
-    longitude: 78.9629 + lngOffset
-  };
+/** The given position if it is valid, else that of a known city in the text, else undefined. */
+const getCoordinates = (location, given) => {
+  const latitude = Number(given?.latitude);
+  const longitude = Number(given?.longitude);
+  if ((latitude || longitude) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180) return { latitude, longitude };
+
+  const text = String(location).toLowerCase();
+  const city = Object.keys(locationCoordinates).find((name) => new RegExp(`\\b${name}\\b`).test(text));
+  return city && { latitude: locationCoordinates[city].lat, longitude: locationCoordinates[city].lng };
 };
 
-/**
- * Calculate distance between two coordinates (Haversine formula)
- * @param {Object} coord1 - { latitude, longitude }
- * @param {Object} coord2 - { latitude, longitude }
- * @returns {number} Distance in kilometers
- */
-const calculateDistance = (coord1, coord2) => {
-  const R = 6371; // Earth's radius in km
-  const dLat = (coord2.latitude - coord1.latitude) * Math.PI / 180;
-  const dLon = (coord2.longitude - coord1.longitude) * Math.PI / 180;
-  const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
-    Math.cos(coord1.latitude * Math.PI / 180) * Math.cos(coord2.latitude * Math.PI / 180) *
-    Math.sin(dLon/2) * Math.sin(dLon/2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
-  return R * c;
-};
-
-module.exports = {
-  getCoordinates,
-  calculateDistance
-};
+module.exports = { getCoordinates };

@@ -3,7 +3,7 @@ services:
     name: krishichain-server
     runtime: node
     plan: free
-    buildCommand: cd server && npm install
+    buildCommand: cd server && npm ci
     startCommand: cd server && npm start
     envVars:
       - key: NODE_ENV

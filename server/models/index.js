@@ -7,5 +7,5 @@ module.exports = {
   Batch: require('./Batch'),
   Transaction: require('./Transaction'),
   QRCode: require('./QRCode'),
-  AuditLog: require('./AuditLog')
+  Challenge: require('./Challenge')
 };

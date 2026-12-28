@@ -1,23 +1,17 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/useAuth';
 
 const Navbar = () => {
   const navigate = useNavigate();
-  const { user, logout, isAuthenticated, isFarmer, isTrader, isRetailer } = useAuth();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { user, logout } = useAuth();
+  const { pathname } = useLocation();
 
   const handleLogout = () => {
     logout();
     navigate('/');
   };
 
-  const getDashboardLink = () => {
-    if (isFarmer) return '/farmer-dashboard';
-    if (isTrader) return '/trader-dashboard';
-    if (isRetailer) return '/retailer-dashboard';
-    return '/';
-  };
+  const dashboard = `/${user?.role}-dashboard`;
 
   const navStyle = {
     backgroundColor: '#059669',
@@ -62,20 +56,20 @@ const Navbar = () => {
         </Link>
 
         {/* Desktop Navigation */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Link to="/scan" style={window.location.pathname === '/scan' ? activeLinkStyle : linkStyle}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <Link to="/scan" style={pathname === '/scan' ? activeLinkStyle : linkStyle}>
             Scan
           </Link>
-          <Link to="/consumer" style={window.location.pathname === '/consumer' ? activeLinkStyle : linkStyle}>
+          <Link to="/consumer" style={pathname === '/consumer' ? activeLinkStyle : linkStyle}>
             Verify
           </Link>
-          <Link to="/participants" style={window.location.pathname === '/participants' ? activeLinkStyle : linkStyle}>
+          <Link to="/participants" style={pathname === '/participants' ? activeLinkStyle : linkStyle}>
             Participants
           </Link>
 
-          {isAuthenticated ? (
+          {user ? (
             <>
-              <Link to={getDashboardLink()} style={window.location.pathname === getDashboardLink() ? activeLinkStyle : linkStyle}>
+              <Link to={dashboard} style={pathname === dashboard ? activeLinkStyle : linkStyle}>
                 Dashboard
               </Link>
               <button

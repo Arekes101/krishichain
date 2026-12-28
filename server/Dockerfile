@@ -1,20 +1,8 @@
-# Backend Dockerfile
-FROM node:20-alpine
-
-# Set working directory
+FROM node:22-alpine
 WORKDIR /app
-
-# Copy package files
 COPY package*.json ./
-
-# Install dependencies
-RUN npm install
-
-# Copy source code
+RUN npm ci --omit=dev
 COPY . .
-
-# Expose port
+USER node
 EXPOSE 5000
-
-# Start the server
-CMD ["npm", "start"]
+CMD ["node", "server.js"]

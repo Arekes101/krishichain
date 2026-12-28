@@ -27,10 +27,6 @@ const qrCodeSchema = new mongoose.Schema({
   expiryDate: {
     type: Date
   },
-  qrHash: {
-    type: String,
-    required: true
-  },
   qrDataUrl: {
     type: String // Base64 encoded QR image
   },

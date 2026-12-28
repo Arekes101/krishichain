@@ -45,7 +45,7 @@ const icons = {
 const MiniJourneyMap = ({ transactions, farmCoordinates, farmLocation }) => {
   const journeyPoints = [];
   
-  if (farmCoordinates) {
+  if (farmCoordinates?.latitude != null) {
     journeyPoints.push({
       position: [farmCoordinates.latitude, farmCoordinates.longitude],
       type: 'farmer',
@@ -56,7 +56,7 @@ const MiniJourneyMap = ({ transactions, farmCoordinates, farmLocation }) => {
   }
   
   transactions.forEach((tx, index) => {
-    if (tx.coordinates) {
+    if (tx.coordinates?.latitude != null) {
       journeyPoints.push({
         position: [tx.coordinates.latitude, tx.coordinates.longitude],
         type: 'trader',

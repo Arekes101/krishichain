@@ -1,3 +1,5 @@
+require('./setup');
+const { test } = require('node:test');
 process.env.SIGN_IN_RATE_LIMIT = '3';
 const request = require('supertest');
 const app = require('../app');

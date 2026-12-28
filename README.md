@@ -26,7 +26,7 @@ Users sign in with their wallet: it signs a one-time message, which costs nothin
 | `client/` | Web app for farmers, traders, retailers and shoppers |
 | `server/` | REST API |
 | `blockchain/` | Smart contract and deploy script |
-| `docs/` | Deployment guide and development notes |
+| `docs/` | Deployment guide |
 
 ## Run it
 

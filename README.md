@@ -1,107 +1,67 @@
-# KrishiChain - Blockchain Based Agricultural Produce Traceability System
+# KrishiChain
 
-A comprehensive MERN + Blockchain solution for tracking agricultural produce from farm to consumer.
+Follows farm produce from the farmer to the shopper. Each batch gets a QR code, and a fingerprint of its details is stored on the Ethereum Sepolia test network, so later changes to the record can be spotted.
 
-## Project Structure
+## How it works
 
-```
-krishichain/
-├── client/          # React.js Frontend (Vite + Tailwind)
-├── server/          # Node.js + Express Backend
-├── blockchain/      # Solidity Smart Contracts (Hardhat)
-└── docker/          # Docker configuration files
-```
+1. A farmer registers a batch of produce and gets a QR code for it.
+2. Traders and retailers scan the code and add each sale and price.
+3. A shopper scans the code to see the full journey and price history.
+4. The server hashes the batch data again and compares it with the hash in the `ProduceTracker` contract. If the blockchain cannot be reached, it compares with the hash stored in the database instead.
 
-## Features
+**Built with:** React, Vite, Tailwind CSS, Node.js, Express, MongoDB, Solidity, Hardhat, ethers.js
 
-- **Farmer Dashboard**: Create produce batches with QR codes
-- **Trader Dashboard**: Scan QR and add transaction records
-- **Retailer Dashboard**: Finalize products and generate consumer QR codes
-- **Consumer View**: Scan QR to view complete supply chain history
-- **Blockchain Verification**: Tamper-proof transaction records on Ethereum/Polygon
-- **Price Transparency**: Visual graphs showing price changes
-- **Multi-language Support**: i18next for regional languages
+| Folder | Contents |
+| --- | --- |
+| `client/` | Web app for farmers, traders, retailers and shoppers |
+| `server/` | REST API |
+| `blockchain/` | Smart contract and deploy script |
+| `docs/` | Deployment guide and development notes |
 
-## Tech Stack
+## Run it
 
-### Frontend
-- React.js with Vite
-- Tailwind CSS
-- React Router
-- Axios
-- html5-qrcode (QR scanning)
-- Chart.js (price graphs)
-- i18next (localization)
-- Ethers.js (blockchain interaction)
-
-### Backend
-- Node.js + Express
-- MongoDB + Mongoose
-- JWT Authentication
-- Multer (file uploads)
-- Socket.io (real-time updates)
-- Ethers.js (blockchain service)
-
-### Blockchain
-- Solidity Smart Contracts
-- Hardhat Development Framework
-- Ethereum Sepolia / Polygon Testnet
-- Ethers.js
-
-## Setup Instructions
-
-### Prerequisites
-1. Node.js 20 LTS
-2. MongoDB Atlas account
-3. MetaMask wallet
-4. Docker (for deployment)
-
-### Environment Setup
-
-The system will guide you through:
-- MongoDB Atlas setup
-- MetaMask wallet configuration
-- Testnet ETH faucet
-- Smart contract deployment
-
-### Running the Project
+With Docker, from the project root:
 
 ```bash
-# Start all services with Docker
-docker-compose up
-
-# Or run individually:
-# Backend
-cd server && npm run dev
-
-# Frontend
-cd client && npm run dev
-
-# Blockchain local node
-cd blockchain && npx hardhat node
+docker compose up
 ```
 
-## Smart Contract
+Then open http://localhost:5173. The passwords in `docker-compose.yml` are for local use only.
 
-The `ProduceTracker.sol` contract handles:
-- Batch creation with unique IDs
-- Ownership transfers
-- Transaction history tracking
-- Hash verification
+Without Docker, you need Node.js 20 or later and MongoDB. Copy `.env.example` to `.env` in `server/` and `client/`, fill in the values, then run each part in its own terminal:
 
-## QR Code System
+```bash
+cd server && npm install && npm run dev
+cd client && npm install && npm run dev
+```
 
-QR codes contain: `https://domain/verify/{batchId}`
-Scanning opens the consumer verification page automatically.
+### Smart contract
 
-## Verification Process
+To try the contract on your own machine:
 
-When a consumer scans a QR code:
-1. Fetch batch data from MongoDB
-2. Generate hash from current data
-3. Compare with blockchain-stored hash
-4. Display verification status (Verified/Tampered)
+```bash
+cd blockchain
+npm install
+npm run node                                               # terminal 1
+npx hardhat run scripts/deploy.js --network localhost      # terminal 2
+```
+
+To deploy to Sepolia, set `PRIVATE_KEY` and `RPC_URL` in `blockchain/.env` and run `npm run deploy:sepolia`. Use a wallet that holds only test funds.
+
+The current Sepolia contract is [`0x206F…3087`](https://sepolia.etherscan.io/address/0x206F4a02A578F36Bd599076431cF947B6B943087).
+
+## Test
+
+```bash
+cd server && npm test
+```
+
+The tests cover the health check, the API root and rate limiting. The contract has no tests yet.
+
+## Deploy
+
+See the [deployment guide](docs/deployment.md).
 
 ## License
 
-MIT License
+[MIT](LICENSE)

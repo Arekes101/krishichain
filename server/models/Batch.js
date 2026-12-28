@@ -41,15 +41,10 @@ const batchSchema = new mongoose.Schema({
     type: String,
     required: true
   },
+  // Empty when the place is not known
   farmCoordinates: {
-    latitude: {
-      type: Number,
-      required: true
-    },
-    longitude: {
-      type: Number,
-      required: true
-    }
+    latitude: Number,
+    longitude: Number
   },
   images: [{
     type: String // IPFS hashes
@@ -57,6 +52,11 @@ const batchSchema = new mongoose.Schema({
   blockchainHash: {
     type: String,
     required: true
+  },
+  // Which fields blockchainHash covers. See utils/batchHash.js.
+  hashVersion: {
+    type: Number,
+    default: 1
   },
   currentOwner: {
     type: mongoose.Schema.Types.ObjectId,

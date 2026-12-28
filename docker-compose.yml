@@ -1,66 +1,36 @@
-version: '3.8'
-
+# For local use. See docs/deployment.md for a real server.
 services:
-  # MongoDB Database
   mongodb:
-    image: mongo:7
-    container_name: krishichain-mongodb
-    restart: always
-    ports:
-      - "27017:27017"
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: admin
-      MONGO_INITDB_ROOT_PASSWORD: krishichain123
-      MONGO_INITDB_DATABASE: krishichain
+    image: mongo:8
     volumes:
       - mongodb_data:/data/db
-    networks:
-      - krishichain-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      retries: 12
 
-  # Backend API Server
-  backend:
-    build:
-      context: ./server
-      dockerfile: Dockerfile
-    container_name: krishichain-backend
-    restart: always
-    ports:
-      - "5000:5000"
+  server:
+    build: ./server
     environment:
-      - PORT=5000
-      - MONGO_URI=mongodb://admin:krishichain123@mongodb:27017/krishichain?authSource=admin
-      - JWT_SECRET=krishichainsecret123456789
-      - CLIENT_URL=http://localhost:5173
+      MONGO_URI: mongodb://mongodb:27017/krishichain
+      JWT_SECRET: ${JWT_SECRET:-local-use-only}
+      CLIENT_URL: http://localhost:5173
+      DEMO_LOGIN: "true"
     depends_on:
-      - mongodb
-    networks:
-      - krishichain-network
-    volumes:
-      - ./server:/app
-      - /app/node_modules
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5000/api/health"]
+      interval: 5s
+      retries: 12
 
-  # Frontend React App
-  frontend:
-    build:
-      context: ./client
-      dockerfile: Dockerfile
-    container_name: krishichain-frontend
-    restart: always
+  client:
+    build: ./client
     ports:
-      - "5173:5173"
-    environment:
-      - VITE_API_URL=http://localhost:5000/api
+      - "5173:80"
     depends_on:
-      - backend
-    networks:
-      - krishichain-network
-    volumes:
-      - ./client:/app
-      - /app/node_modules
+      server:
+        condition: service_healthy
 
 volumes:
   mongodb_data:
-
-networks:
-  krishichain-network:
-    driver: bridge

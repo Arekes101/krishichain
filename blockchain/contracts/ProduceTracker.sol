@@ -31,6 +31,13 @@ contract ProduceTracker {
         string txHash;
     }
     
+    // The KrishiChain server. It records sales for users, who do not need test funds of their own.
+    address public immutable operator;
+
+    constructor() {
+        operator = msg.sender;
+    }
+
     // Mappings
     mapping(string => Batch) public batches;
     mapping(string => Transaction[]) public batchTransactions;
@@ -48,7 +55,10 @@ contract ProduceTracker {
     }
     
     modifier onlyOwner(string memory _batchId) {
-        require(batches[_batchId].owner == msg.sender, "Only current owner can perform this action");
+        require(
+            batches[_batchId].owner == msg.sender || msg.sender == operator,
+            "Only the current owner or the operator can do this"
+        );
         _;
     }
     
@@ -107,7 +117,7 @@ contract ProduceTracker {
         string memory _txHash
     ) external batchExists(_batchId) onlyOwner(_batchId) returns (bool) {
         require(_newOwner != address(0), "Invalid new owner address");
-        require(_newOwner != msg.sender, "Cannot transfer to self");
+        require(_newOwner != batches[_batchId].owner, "Cannot transfer to the current owner");
         
         address previousOwner = batches[_batchId].owner;
         

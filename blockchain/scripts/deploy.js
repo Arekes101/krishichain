@@ -40,6 +40,9 @@ async function main() {
     console.log("Local network - no explorer available");
   }
   
+  // The saved address is the public deployment, so a local test does not replace it.
+  if (chainId === 31337n) return contractAddress;
+
   // Save address to file for easy reference
   const addressFile = path.join(__dirname, "..", "contract-address.txt");
   fs.writeFileSync(

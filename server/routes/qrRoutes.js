@@ -1,14 +1,9 @@
-/**
- * QR Code Routes
- */
-const express = require('express');
-const router = express.Router();
-const qrController = require('../controllers/qrController');
+const { Router } = require('express');
+const { generateQR } = require('../controllers/qrController');
+const { authenticate, authorize } = require('../middleware/auth');
 
-// POST /api/qr/generate - Generate QR code
-router.post('/generate', qrController.generateQR);
+const router = Router();
 
-// GET /api/qr/:batchId - Get QR code by batch ID
-router.get('/:batchId', qrController.getQRByBatch);
+router.post('/generate', authenticate, authorize('retailer'), generateQR);
 
 module.exports = router;

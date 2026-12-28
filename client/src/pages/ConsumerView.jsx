@@ -1,8 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { batchAPI } from '../services/api';
+import { batchIdFrom } from '../services/batchId';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import JourneyMap from '../components/JourneyMap';
+
+/** What the check of a batch means for a shopper. */
+const verdict = ({ isVerified, verifiedBy }) => {
+  if (!isVerified) return { icon: '⚠️', text: 'CHANGED', color: '#dc2626', background: '#fee2e2', help: 'These details differ from what the farmer first registered.' };
+  if (verifiedBy === 'blockchain') return { icon: '✅', text: 'VERIFIED', color: '#065f46', background: '#d1fae5', help: 'These details match the record on the blockchain.' };
+  return { icon: 'ℹ️', text: 'NOT ON BLOCKCHAIN', color: '#92400e', background: '#fef3c7', help: 'These details match our own database, but could not be compared with the blockchain.' };
+};
 
 const ConsumerView = () => {
   const { batchId: urlBatchId } = useParams();
@@ -31,13 +39,10 @@ const ConsumerView = () => {
     setShowScanner(false);
 
     try {
-      const response = await batchAPI.getHistory(id);
-      if (response.data.success) {
-        setBatchData(response.data.data);
-      }
+      setBatchData(await batchAPI.history(id));
     } catch (error) {
       console.error('Error loading batch:', error);
-      setError('Batch not found or invalid ID');
+      setError(error.message);
     } finally {
       setLoading(false);
     }
@@ -69,11 +74,11 @@ const ConsumerView = () => {
             // On successful scan
             scanner.clear().catch(() => {});
             scannerRef.current = null;
-            const scannedBatchId = decodedText.split('/').pop();
+            const scannedBatchId = batchIdFrom(decodedText);
             setBatchId(scannedBatchId);
             loadBatchData(scannedBatchId);
           },
-          (error) => {
+          () => {
             // Silent error - scanning errors are normal
           }
         );
@@ -176,7 +181,7 @@ const ConsumerView = () => {
             <div className="card" style={{ 
               padding: '1.5rem', 
               marginBottom: '1.5rem', 
-              border: `2px solid ${batchData.isVerified ? '#059669' : '#dc2626'}`
+              border: `2px solid ${verdict(batchData).color}`
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
                 <div>
@@ -189,14 +194,16 @@ const ConsumerView = () => {
                   textAlign: 'center', 
                   padding: '0.75rem 1rem', 
                   borderRadius: '0.5rem',
-                  backgroundColor: batchData.isVerified ? '#d1fae5' : '#fee2e2'
+                  backgroundColor: verdict(batchData).background
                 }}>
-                  <div style={{ fontSize: '1.5rem' }}>{batchData.isVerified ? '✅' : '⚠️'}</div>
-                  <p style={{ fontWeight: 'bold', fontSize: '0.875rem', color: batchData.isVerified ? '#065f46' : '#dc2626' }}>
-                    {batchData.isVerified ? 'VERIFIED' : 'UNVERIFIED'}
+                  <div style={{ fontSize: '1.5rem' }}>{verdict(batchData).icon}</div>
+                  <p style={{ fontWeight: 'bold', fontSize: '0.875rem', color: verdict(batchData).color }}>
+                    {verdict(batchData).text}
                   </p>
                 </div>
               </div>
+
+              <p style={{ color: '#374151', fontSize: '0.875rem' }}>{verdict(batchData).help}</p>
 
               {/* Trust Indicators */}
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem', flexWrap: 'wrap' }}>
@@ -208,11 +215,6 @@ const ConsumerView = () => {
                 {!batchData.batch.pesticideUsed && (
                   <span style={{ backgroundColor: '#dbeafe', color: '#1e40af', padding: '0.25rem 0.75rem', borderRadius: '9999px', fontSize: '0.75rem', fontWeight: '600' }}>
                     🚫 No Pesticides
-                  </span>
-                )}
-                {batchData.isVerified && (
-                  <span style={{ backgroundColor: '#d1fae5', color: '#065f46', padding: '0.25rem 0.75rem', borderRadius: '9999px', fontSize: '0.75rem', fontWeight: '600' }}>
-                    ✅ Blockchain Verified
                   </span>
                 )}
               </div>

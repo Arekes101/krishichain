@@ -1,499 +1,123 @@
-/**
- * Transaction Controller - Handles ownership transfers and transactions
- */
-const { Transaction, Batch, User } = require('../models');
-const blockchainService = require('../services/blockchainService');
-const { generateTransactionHash } = require('../utils/hashUtil');
+const crypto = require('crypto');
+const { Batch, Transaction, User } = require('../models');
+const blockchain = require('../services/blockchainService');
 const { getCoordinates } = require('../utils/geocode');
+const { HttpError, requireFields, requirePositive } = require('../utils/httpError');
 
-/**
- * Create a transaction request (buyer wants to buy from seller)
- * POST /api/transaction/request
- */
+/** POST /api/transaction/request: the signed-in trader or retailer asks to buy a batch */
 const createTransactionRequest = async (req, res) => {
-  try {
-    const {
-      batchId,
-      buyerId,
-      price,
-      quantity,
-      location,
-      coordinates,
-      transportType,
-      storageCondition,
-      qualityGrade,
-      buyerMessage
-    } = req.body;
+  requireFields(req.body, 'batchId', 'price', 'quantity', 'location');
+  const { location, coordinates, transportType, storageCondition, qualityGrade, buyerMessage } = req.body;
+  const buyer = req.user;
 
-    // Validate required fields
-    if (!batchId || !buyerId || !price || !quantity || !location) {
-      return res.status(400).json({
-        success: false,
-        message: 'Missing required fields'
-      });
-    }
+  const batch = await Batch.findOne({ batchId: String(req.body.batchId) });
+  if (!batch) throw new HttpError(404, 'Batch not found');
+  if (batch.status !== 'active') throw new HttpError(409, 'This batch is not for sale');
+  if (batch.currentOwner.equals(buyer._id)) throw new HttpError(400, 'You already own this batch');
 
-    // Get batch details
-    const batch = await Batch.findOne({ batchId });
-    if (!batch) {
-      return res.status(404).json({
-        success: false,
-        message: 'Batch not found'
-      });
-    }
-
-    // Check if batch is active
-    if (batch.status !== 'active') {
-      return res.status(400).json({
-        success: false,
-        message: 'This batch is not available for transaction'
-      });
-    }
-
-    // The current owner is the SELLER
-    const sellerId = batch.currentOwner.toString();
-    const buyerIdStr = buyerId.toString();
-    
-    // Don't allow buying from yourself
-    if (sellerId === buyerIdStr) {
-      return res.status(400).json({
-        success: false,
-        message: 'You already own this batch. You cannot buy your own produce.'
-      });
-    }
-
-    // Get seller and buyer details
-    const seller = await User.findById(sellerId);
-    const buyer = await User.findById(buyerId);
-
-    if (!seller || !buyer) {
-      return res.status(404).json({
-        success: false,
-        message: 'Seller or buyer not found'
-      });
-    }
-
-    // Generate unique transaction ID
-    const txId = `TXN${Date.now()}${Math.floor(Math.random() * 1000)}`;
-
-    // Get coordinates
-    let transactionCoordinates;
-    if (coordinates && coordinates.latitude && coordinates.longitude) {
-      transactionCoordinates = {
-        latitude: coordinates.latitude,
-        longitude: coordinates.longitude
-      };
-    } else {
-      transactionCoordinates = getCoordinates(location);
-    }
-
-    // Create transaction request (status: pending)
-    const transaction = new Transaction({
-      txId,
-      batchId,
-      sellerId,
-      sellerWallet: seller.walletAddress,
-      buyerId,
-      buyerWallet: buyer.walletAddress,
-      price,
-      quantity,
-      location,
-      coordinates: transactionCoordinates,
-      transportType: transportType || 'truck',
-      storageCondition: storageCondition || 'normal',
-      qualityGrade: qualityGrade || 3,
-      status: 'pending',
-      buyerMessage: buyerMessage || '',
-      txHash: generateTransactionHash({ txId, batchId, sellerId, buyerId, price })
-    });
-
-    await transaction.save();
-
-    res.status(201).json({
-      success: true,
-      message: 'Transaction request sent successfully! Waiting for seller approval.',
-      data: {
-        transaction,
-        seller: {
-          name: seller.name,
-          phone: seller.phone
-        },
-        buyer: {
-          name: buyer.name,
-          phone: buyer.phone
-        }
-      }
-    });
-
-  } catch (error) {
-    console.error('Error creating transaction request:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to create transaction request',
-      error: error.message
-    });
+  const quantity = requirePositive(req.body.quantity, 'quantity');
+  if (quantity > batch.quantity) throw new HttpError(400, `This batch holds only ${batch.quantity} kg`);
+  if (await Transaction.exists({ batchId: batch.batchId, buyerId: buyer._id, status: 'pending' })) {
+    throw new HttpError(409, 'You already asked to buy this batch');
   }
+
+  const seller = await User.findById(batch.currentOwner);
+  const transaction = await Transaction.create({
+    txId: `TXN${Date.now()}${crypto.randomInt(1000, 10000)}`,
+    batchId: batch.batchId,
+    sellerId: seller._id,
+    sellerWallet: seller.walletAddress,
+    buyerId: buyer._id,
+    buyerWallet: buyer.walletAddress,
+    price: requirePositive(req.body.price, 'price'),
+    quantity,
+    location,
+    coordinates: getCoordinates(location, coordinates),
+    transportType,
+    storageCondition,
+    qualityGrade,
+    buyerMessage
+  });
+  res.status(201).json({ success: true, data: { transaction } });
 };
 
-/**
- * Get pending transaction requests for a seller (their batches)
- * GET /api/transaction/requests/seller/:sellerId
- */
+/** Open requests, each with the batch it is about. */
+const openRequests = async (filter) => {
+  const requests = await Transaction.find({ ...filter, status: 'pending' })
+    .populate('buyerId sellerId', 'name role location')
+    .sort({ timestamp: -1 })
+    .lean();
+  const batches = await Batch.find({ batchId: { $in: requests.map((request) => request.batchId) } })
+    .select('batchId cropType quantity farmLocation')
+    .lean();
+  return requests.map((request) => ({ ...request, batch: batches.find((batch) => batch.batchId === request.batchId) }));
+};
+
+/** GET /api/transaction/requests/seller/:sellerId */
 const getSellerRequests = async (req, res) => {
-  try {
-    const { sellerId } = req.params;
-
-    const pendingRequests = await Transaction.find({ 
-      sellerId,
-      status: 'pending'
-    })
-    .populate('buyerId', 'name phone role location')
-    .populate('batchId', 'cropType quantity farmLocation')
-    .sort({ timestamp: -1 });
-
-    res.json({
-      success: true,
-      data: pendingRequests
-    });
-
-  } catch (error) {
-    console.error('Error fetching seller requests:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch requests',
-      error: error.message
-    });
-  }
+  res.json({ success: true, data: await openRequests({ sellerId: req.user._id }) });
 };
 
-/**
- * Get transaction requests made by a buyer
- * GET /api/transaction/requests/buyer/:buyerId
- */
+/** GET /api/transaction/requests/buyer/:buyerId */
 const getBuyerRequests = async (req, res) => {
-  try {
-    const { buyerId } = req.params;
-
-    const buyerRequests = await Transaction.find({ 
-      buyerId,
-      status: 'pending'
-    })
-    .populate('sellerId', 'name phone role location')
-    .populate('batchId', 'cropType quantity farmLocation')
-    .sort({ timestamp: -1 });
-
-    res.json({
-      success: true,
-      data: buyerRequests
-    });
-
-  } catch (error) {
-    console.error('Error fetching buyer requests:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch requests',
-      error: error.message
-    });
-  }
+  res.json({ success: true, data: await openRequests({ buyerId: req.user._id }) });
 };
 
-/**
- * Accept or reject a transaction request
- * POST /api/transaction/respond
- */
+/** POST /api/transaction/respond: the seller accepts or declines a request */
 const respondToRequest = async (req, res) => {
-  try {
-    const { 
-      transactionId, 
-      sellerId, 
-      action, // 'accept' or 'reject'
-      sellerMessage 
-    } = req.body;
+  requireFields(req.body, 'transactionId', 'action');
+  const { transactionId, action, sellerMessage } = req.body;
+  if (!['accept', 'reject'].includes(action)) throw new HttpError(400, 'action must be "accept" or "reject"');
 
-    if (!transactionId || !sellerId || !action) {
-      return res.status(400).json({
-        success: false,
-        message: 'Missing required fields'
-      });
-    }
+  const request = await Transaction.findById(String(transactionId));
+  if (!request) throw new HttpError(404, 'Request not found');
+  if (!request.sellerId.equals(req.user._id)) throw new HttpError(403, 'Only the seller can answer this request');
 
-    if (!['accept', 'reject'].includes(action)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid action. Use "accept" or "reject"'
-      });
-    }
+  /** Answers the request, unless it was answered in the meantime. */
+  const answer = async (status, message) => {
+    const updated = await Transaction.findOneAndUpdate(
+      { _id: request._id, status: 'pending' },
+      { status, sellerMessage: message, acceptedAt: new Date() },
+      { returnDocument: 'after' }
+    );
+    if (!updated) throw new HttpError(409, 'This request was already answered');
+    return updated;
+  };
 
-    // Find the transaction
-    const transaction = await Transaction.findById(transactionId);
-    
-    if (!transaction) {
-      return res.status(404).json({
-        success: false,
-        message: 'Transaction not found'
-      });
-    }
-
-    // Verify the seller is the one responding
-    if (transaction.sellerId.toString() !== sellerId) {
-      return res.status(403).json({
-        success: false,
-        message: 'You are not authorized to respond to this request'
-      });
-    }
-
-    // Check if already processed
-    if (transaction.status !== 'pending') {
-      return res.status(400).json({
-        success: false,
-        message: `This request has already been ${transaction.status}`
-      });
-    }
-
-    // Get batch details
-    const batch = await Batch.findOne({ batchId: transaction.batchId });
-    if (!batch) {
-      return res.status(404).json({
-        success: false,
-        message: 'Batch not found'
-      });
-    }
-
-    if (action === 'reject') {
-      // Reject the request
-      transaction.status = 'rejected';
-      transaction.sellerMessage = sellerMessage || 'Request declined by seller';
-      transaction.acceptedAt = new Date();
-      await transaction.save();
-
-      return res.json({
-        success: true,
-        message: 'Transaction request rejected',
-        data: { transaction }
-      });
-    }
-
-    // Accept the request - create the actual transaction
-    transaction.status = 'accepted';
-    transaction.sellerMessage = sellerMessage || 'Request accepted by seller';
-    transaction.acceptedAt = new Date();
-    await transaction.save();
-
-    // Update batch ownership
-    batch.currentOwner = transaction.buyerId;
-    batch.currentOwnerWallet = transaction.buyerWallet;
-    await batch.save();
-
-    // Try to record on blockchain
-    try {
-      const blockchainTx = await blockchainService.transferOwnershipOnChain(
-        transaction.batchId,
-        transaction.buyerWallet,
-        transaction.price,
-        transaction.quantity,
-        transaction.location
-      );
-
-      if (blockchainTx) {
-        transaction.txHash = blockchainTx.txHash;
-        transaction.blockNumber = blockchainTx.blockNumber.toString();
-        transaction.status = 'completed';
-        await transaction.save();
-      }
-    } catch (blockchainError) {
-      console.warn('Blockchain transaction failed:', blockchainError.message);
-    }
-
-    res.json({
-      success: true,
-      message: 'Transaction request accepted! Deal completed.',
-      data: {
-        transaction,
-        batch: {
-          batchId: batch.batchId,
-          newOwner: batch.currentOwner
-        }
-      }
-    });
-
-  } catch (error) {
-    console.error('Error responding to request:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to respond to request',
-      error: error.message
-    });
+  if (action === 'reject') {
+    const transaction = await answer('rejected', sellerMessage || 'Declined by the seller');
+    return res.json({ success: true, data: { transaction } });
   }
-};
 
-/**
- * Legacy: Add a new transaction (transfer ownership) - kept for backward compatibility
- * POST /api/transaction/add
- */
-const addTransaction = async (req, res) => {
-  try {
-    const {
-      batchId,
-      buyerId,
-      price,
-      quantity,
-      location,
-      coordinates,
-      transportType,
-      storageCondition,
-      qualityGrade
-    } = req.body;
+  let transaction = await answer('accepted', sellerMessage || 'Accepted by the seller');
 
-    // Validate required fields
-    if (!batchId || !buyerId || !price || !quantity || !location) {
-      return res.status(400).json({
-        success: false,
-        message: 'Missing required fields'
-      });
-    }
-
-    // Get batch details
-    const batch = await Batch.findOne({ batchId });
-    if (!batch) {
-      return res.status(404).json({
-        success: false,
-        message: 'Batch not found'
-      });
-    }
-
-    // The current owner is the SELLER
-    const sellerId = batch.currentOwner.toString();
-    
-    // Get seller and buyer details
-    const seller = await User.findById(sellerId);
-    const buyer = await User.findById(buyerId);
-
-    if (!seller || !buyer) {
-      return res.status(404).json({
-        success: false,
-        message: 'Seller or buyer not found'
-      });
-    }
-
-    // Generate unique transaction ID
-    const txId = `TXN${Date.now()}${Math.floor(Math.random() * 1000)}`;
-
-    // Get coordinates
-    let transactionCoordinates;
-    if (coordinates && coordinates.latitude && coordinates.longitude) {
-      transactionCoordinates = {
-        latitude: coordinates.latitude,
-        longitude: coordinates.longitude
-      };
-    } else {
-      transactionCoordinates = getCoordinates(location);
-    }
-
-    // Create transaction (directly completed for backward compatibility)
-    const transaction = new Transaction({
-      txId,
-      batchId,
-      sellerId,
-      sellerWallet: seller.walletAddress,
-      buyerId,
-      buyerWallet: buyer.walletAddress,
-      price,
-      quantity,
-      location,
-      coordinates: transactionCoordinates,
-      transportType: transportType || 'truck',
-      storageCondition: storageCondition || 'normal',
-      qualityGrade: qualityGrade || 3,
-      status: 'completed',
-      acceptedAt: new Date(),
-      txHash: generateTransactionHash({ txId, batchId, sellerId, buyerId, price })
-    });
-
-    await transaction.save();
-
-    // Update batch ownership
-    batch.currentOwner = buyerId;
-    batch.currentOwnerWallet = buyer.walletAddress;
-    await batch.save();
-
-    // Try to record on blockchain
-    try {
-      const blockchainTx = await blockchainService.transferOwnershipOnChain(
-        batchId,
-        buyer.walletAddress,
-        price,
-        quantity,
-        location
-      );
-
-      if (blockchainTx) {
-        transaction.txHash = blockchainTx.txHash;
-        transaction.blockNumber = blockchainTx.blockNumber.toString();
-        await transaction.save();
-      }
-    } catch (blockchainError) {
-      console.warn('Blockchain transaction failed:', blockchainError.message);
-    }
-
-    res.status(201).json({
-      success: true,
-      message: 'Transaction added successfully',
-      data: { transaction }
-    });
-
-  } catch (error) {
-    console.error('Error adding transaction:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to add transaction',
-      error: error.message
-    });
+  // Checking the owner in the same step stops two accepted requests from both getting the batch.
+  const batch = await Batch.findOneAndUpdate(
+    { batchId: request.batchId, currentOwner: request.sellerId, status: 'active' },
+    { currentOwner: request.buyerId, currentOwnerWallet: request.buyerWallet },
+    { returnDocument: 'after' }
+  );
+  if (!batch) {
+    await Transaction.updateOne({ _id: request._id }, { status: 'rejected', sellerMessage: 'The batch was already sold' });
+    throw new HttpError(409, 'You no longer own this batch');
   }
-};
+  await Transaction.updateMany(
+    { batchId: request.batchId, sellerId: request.sellerId, status: 'pending' },
+    { status: 'rejected', sellerMessage: 'The batch was sold to someone else', acceptedAt: new Date() }
+  );
 
-/**
- * Get transactions by user (as seller or buyer)
- * GET /api/transaction/user/:userId
- */
-const getUserTransactions = async (req, res) => {
   try {
-    const { userId } = req.params;
-    const { role } = req.query;
-
-    let query = {};
-    if (role === 'seller') {
-      query.sellerId = userId;
-    } else if (role === 'buyer') {
-      query.buyerId = userId;
-    } else {
-      query.$or = [{ sellerId: userId }, { buyerId: userId }];
-    }
-
-    const transactions = await Transaction.find(query)
-      .populate('sellerId buyerId', 'name role location')
-      .populate('batchId', 'cropType batchId')
-      .sort({ timestamp: -1 });
-
-    res.json({
-      success: true,
-      data: transactions
-    });
-
+    const { txHash, blockNumber } = await blockchain.transferOwnership(transaction);
+    transaction = await Transaction.findByIdAndUpdate(
+      request._id,
+      { txHash, blockNumber: String(blockNumber), status: 'completed' },
+      { returnDocument: 'after' }
+    );
   } catch (error) {
-    console.error('Error fetching user transactions:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch transactions',
-      error: error.message
-    });
+    console.warn(`Sale ${request.txId} is not on the blockchain:`, error.message);
   }
+
+  res.json({ success: true, data: { transaction, batch: { batchId: batch.batchId, newOwner: batch.currentOwner } } });
 };
 
-module.exports = {
-  createTransactionRequest,
-  getSellerRequests,
-  getBuyerRequests,
-  respondToRequest,
-  addTransaction,
-  getUserTransactions
-};
+module.exports = { createTransactionRequest, getSellerRequests, getBuyerRequests, respondToRequest };

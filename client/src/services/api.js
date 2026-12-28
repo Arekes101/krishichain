@@ -1,101 +1,48 @@
-/**
- * API Service - Handles all HTTP requests to the backend
- */
 import axios from 'axios';
-import { API_CONFIG } from '../config';
 
-// Create axios instance
 const api = axios.create({
-  baseURL: API_CONFIG.BASE_URL,
-  headers: {
-    'Content-Type': 'application/json'
-  },
-  timeout: API_CONFIG.TIMEOUT,
-  withCredentials: true // Enable httpOnly cookies
+  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
+  // Writing to the blockchain can take most of a minute.
+  timeout: 60_000,
+  withCredentials: true
 });
 
-// Response interceptor for error handling
-api.interceptors.response.use(
-  (response) => response,
-  (error) => {
-    // Handle different error types
-    if (error.response) {
-      // Server responded with error status
-      const { status, data } = error.response;
-      
-      if (status === 401) {
-        // Token expired or invalid
-        localStorage.removeItem('user');
-        window.location.href = '/login';
-      } else if (status === 429) {
-        // Rate limit exceeded
-        console.error('Rate limit exceeded. Please try again later.');
-      } else if (status >= 500) {
-        // Server error
-        console.error('Server error:', data?.message || 'Internal server error');
-      }
-      
-      // Format error for better handling
-      const customError = new Error(data?.message || 'An error occurred');
-      customError.response = error.response;
-      customError.status = status;
-      return Promise.reject(customError);
-    } else if (error.request) {
-      // Request made but no response received
-      const networkError = new Error('Network error. Please check your connection.');
-      networkError.request = error.request;
-      return Promise.reject(networkError);
-    }
-    
-    // Something else happened
-    return Promise.reject(error);
+/** Turns every failure into an Error with a message that can be shown, and every success into its data. */
+const call = async (request) => {
+  try {
+    return (await request).data.data;
+  } catch (error) {
+    const message = error.response ? error.response.data?.message : 'Cannot reach the server. Check your connection.';
+    throw new Error(message || 'Something went wrong. Try again later.', { cause: error });
   }
-);
+};
 
-// User API
 export const userAPI = {
-  register: (data) => api.post('/user/register', data),
-  login: (data) => api.post('/user/login', data),
-  logout: () => api.post('/user/logout'),
-  getCurrentUser: () => api.get('/user/me'),
-  getUser: (id) => api.get(`/user/${id}`),
-  getByRole: (role) => api.get(`/user/role/${role}`),
-  getAllUsers: () => api.get('/user/all')
+  challenge: (walletAddress) => call(api.post('/user/challenge', { walletAddress })),
+  register: (data) => call(api.post('/user/register', data)),
+  login: (data) => call(api.post('/user/login', data)),
+  logout: () => call(api.post('/user/logout')),
+  me: () => call(api.get('/user/me')),
+  all: () => call(api.get('/user/all'))
 };
 
-// Batch API
 export const batchAPI = {
-  create: (data) => api.post('/batch/create', data),
-  uploadImage: (formData) => api.post('/batch/upload-image', formData, {
-    headers: {
-      'Content-Type': 'multipart/form-data'
-    }
-  }),
-  search: (params) => api.get('/batch/search', { params }),
-  getById: (id) => api.get(`/batch/${id}`),
-  getHistory: (id) => api.get(`/batch/${id}/history`),
-  getFarmerBatches: (farmerId) => api.get(`/batch/farmer/${farmerId}`),
-  getOwnedBatches: (userId) => api.get(`/batch/owner/${userId}`)
+  create: (data) => call(api.post('/batch/create', data)),
+  history: (id) => call(api.get(`/batch/${encodeURIComponent(id)}/history`)),
+  byFarmer: (farmerId) => call(api.get(`/batch/farmer/${farmerId}`)),
+  byOwner: (userId) => call(api.get(`/batch/owner/${userId}`))
 };
 
-// Transaction API
 export const transactionAPI = {
-  add: (data) => api.post('/transaction/add', data),
-  // New request-based transaction flow
-  createRequest: (data) => api.post('/transaction/request', data),
-  getSellerRequests: (sellerId) => api.get(`/transaction/requests/seller/${sellerId}`),
-  getBuyerRequests: (buyerId) => api.get(`/transaction/requests/buyer/${buyerId}`),
-  respondToRequest: (data) => api.post('/transaction/respond', data),
-  getUserTransactions: (userId, role) => api.get(`/transaction/user/${userId}?role=${role || ''}`)
+  request: (data) => call(api.post('/transaction/request', data)),
+  respond: (transactionId, action) => call(api.post('/transaction/respond', { transactionId, action })),
+  received: (sellerId) => call(api.get(`/transaction/requests/seller/${sellerId}`)),
+  sent: (buyerId) => call(api.get(`/transaction/requests/buyer/${buyerId}`))
 };
 
-// QR Code API
 export const qrAPI = {
-  generate: (data) => api.post('/qr/generate', data),
-  getByBatch: (batchId) => api.get(`/qr/${batchId}`)
+  generate: (data) => call(api.post('/qr/generate', data))
 };
 
-// Health check
-export const healthCheck = () => api.get('/health');
-
-export default api;
+/** Whether this server lets people sign in without a wallet, to try the sample data. */
+export const isDemo = async () => (await api.get('/health')).data.demoLogin;

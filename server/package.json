@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "jest",
+    "test": "node --test --test-concurrency=1 \"tests/*.test.js\"",
     "seed": "node utils/seedData.js"
   },
   "license": "MIT",
@@ -23,7 +23,7 @@
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
-    "jest": "^30.2.0",
+    "expect": "^30.5.2",
     "supertest": "^7.2.2"
   },
   "private": true,

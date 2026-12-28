@@ -1,3 +1,6 @@
+require('./setup');
+const { after, before, beforeEach, describe, test } = require('node:test');
+const { expect } = require('expect');
 const mongoose = require('mongoose');
 const request = require('supertest');
 const { Wallet } = require('ethers');
@@ -5,21 +8,19 @@ const app = require('../app');
 const { Batch, Transaction, User } = require('../models');
 const blockchain = require('../services/blockchainService');
 
-jest.mock('../services/blockchainService');
-
-beforeAll(async () => {
+before(async () => {
   await mongoose.connect(process.env.TEST_MONGO_URI || 'mongodb://localhost:27017/krishichain_test', { serverSelectionTimeoutMS: 5000 });
   await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
 });
 beforeEach(async () => {
-  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  console.warn = () => {};
   const down = () => Promise.reject(new Error('blockchain is off'));
-  blockchain.createBatch.mockImplementation(down);
-  blockchain.transferOwnership.mockImplementation(down);
-  blockchain.verifyBatch.mockImplementation(down);
+  blockchain.createBatch = down;
+  blockchain.transferOwnership = down;
+  blockchain.verifyBatch = down;
   await Promise.all(Object.values(mongoose.models).map((model) => model.deleteMany({})));
 });
-afterAll(() => mongoose.disconnect());
+after(() => mongoose.disconnect());
 
 let phones = 9000000000;
 
@@ -126,7 +127,7 @@ describe('verification', () => {
   test('uses the blockchain when it can be reached', async () => {
     const batchId = await createBatch(await join('farmer'));
     const { blockchainHash } = await Batch.findOne({ batchId });
-    blockchain.verifyBatch.mockImplementation(async (id, hash) => hash === blockchainHash);
+    blockchain.verifyBatch = async (id, hash) => hash === blockchainHash;
     expect(await history(batchId)).toMatchObject({ isVerified: true, verifiedBy: 'blockchain' });
   });
 
@@ -148,7 +149,7 @@ describe('sales', () => {
   });
 
   test('move a batch from the farmer to the shop', async () => {
-    blockchain.transferOwnership.mockResolvedValue({ txHash: '0xabc', blockNumber: 7 });
+    blockchain.transferOwnership = async () => ({ txHash: '0xabc', blockNumber: 7 });
     await respond(farmer, await ask(trader, batchId)).expect(200);
     const { body } = await respond(trader, await ask(retailer, batchId, { price: 800 })).expect(200);
     expect(body.data.transaction).toMatchObject({ status: 'completed', txHash: '0xabc' });
